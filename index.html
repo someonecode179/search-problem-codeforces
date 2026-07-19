@@ -69,6 +69,16 @@
         button:hover { background-color: #2c974b; }
         button:disabled { background-color: #94d3a2; cursor: not-allowed; }
         
+        /* Nút Load More Style */
+        #loadMoreBtn {
+            background-color: #0366d6;
+            margin-top: 15px;
+            padding: 12px 30px;
+            border-radius: 6px;
+            font-size: 16px;
+        }
+        #loadMoreBtn:hover { background-color: #005cc5; }
+
         .popular-tags { margin-top: 8px; font-size: 12px; line-height: 1.8;}
         .tag-badge {
             display: inline-block;
@@ -193,6 +203,10 @@
         <tbody id="tableBody"></tbody>
     </table>
 
+    <div id="loadMoreContainer" style="text-align: center; display: none;">
+        <button id="loadMoreBtn" onclick="loadMore()">Hiển thị thêm 100 bài tiếp theo</button>
+    </div>
+
     <script>
         // Full list of official Codeforces tags
         const allCfTags = [
@@ -205,6 +219,12 @@
             'string suffix structures', 'strings', 'ternary search', 'trees', 'two pointers'
         ];
         
+        // Biến toàn cục để xử lý chức năng Load More
+        let globalFilteredProblems = [];
+        let globalCurrentIndex = 0;
+        const chunkSize = 100;
+        let currentIncludeTags = [];
+
         function renderTagBadges(containerId, inputId, typeClass) {
             const container = document.getElementById(containerId);
             allCfTags.forEach(tag => {
@@ -246,6 +266,59 @@
             }
         }
 
+        // Hàm render từng cụm bài tập (100 bài/lần)
+        function loadMore() {
+            const tableBody = document.getElementById('tableBody');
+            const statusDiv = document.getElementById('status');
+            const loadMoreContainer = document.getElementById('loadMoreContainer');
+            
+            const nextIndex = Math.min(globalCurrentIndex + chunkSize, globalFilteredProblems.length);
+            const problemsToRender = globalFilteredProblems.slice(globalCurrentIndex, nextIndex);
+
+            problemsToRender.forEach(p => {
+                const tr = document.createElement('tr');
+                const problemUrl = `https://codeforces.com/problemset/problem/${p.contestId}/${p.index}`;
+                
+                if (p.isSolved) {
+                    tr.classList.add('row-solved');
+                }
+
+                const statusHtml = p.isSolved 
+                    ? `<span class="badge-solved">✅ Solved</span>` 
+                    : `<span class="badge-unsolved">-</span>`;
+
+                const formattedTags = (p.tags || []).map(t => {
+                    if (currentIncludeTags.includes(t.toLowerCase())) return `<span class="tag-highlight">${t}</span>`;
+                    return t;
+                }).join(', ');
+
+                tr.innerHTML = `
+                    <td>${p.contestId}${p.index}</td>
+                    <td><a href="${problemUrl}" target="_blank">${p.name}</a></td>
+                    <td>${statusHtml}</td>
+                    <td style="color: #0366d6;"><strong>${p.rating}</strong></td>
+                    <td class="col-tags problem-tags">${formattedTags}</td>
+                    <td>${p.solvedCount}</td>
+                `;
+                tableBody.appendChild(tr);
+            });
+
+            globalCurrentIndex = nextIndex;
+
+            // Cập nhật text trạng thái
+            statusDiv.innerHTML = `✅ Found <strong>${globalFilteredProblems.length}</strong> problems. (Showing top ${globalCurrentIndex}).`;
+
+            // Ẩn/Hiện nút Load More
+            if (globalCurrentIndex >= globalFilteredProblems.length) {
+                loadMoreContainer.style.display = "none";
+            } else {
+                loadMoreContainer.style.display = "block";
+            }
+
+            toggleTags();
+            toggleAC(); 
+        }
+
         async function fetchProblems() {
             const includeInput = document.getElementById('includeTags').value;
             const excludeInput = document.getElementById('excludeTags').value;
@@ -262,13 +335,20 @@
             const statusDiv = document.getElementById('status');
             const tableBody = document.getElementById('tableBody');
             const resultTable = document.getElementById('resultTable');
+            const loadMoreContainer = document.getElementById('loadMoreContainer');
 
             btn.disabled = true;
             btn.textContent = "⏳ Loading...";
             statusDiv.className = "status loading";
             statusDiv.textContent = "Connecting to Codeforces server... Please wait a few seconds.";
             resultTable.style.display = "none";
+            loadMoreContainer.style.display = "none";
             tableBody.innerHTML = "";
+            
+            // Reset state
+            globalFilteredProblems = [];
+            globalCurrentIndex = 0;
+            currentIncludeTags = includeTags;
 
             try {
                 // 1. Fetch solved problems for the user (if handle is provided)
@@ -313,8 +393,6 @@
                 const problems = data.result.problems;
                 const statistics = data.result.problemStatistics;
 
-                let filteredProblems = [];
-
                 // 3. Filter the problems
                 for (let i = 0; i < problems.length; i++) {
                     const p = problems[i];
@@ -330,59 +408,24 @@
                     
                     if (hasExcludedTag) continue;
 
-                    filteredProblems.push({
+                    globalFilteredProblems.push({
                         ...p,
                         solvedCount: statistics[i].solvedCount,
                         isSolved: solvedProblems.has(problemKey) // Save AC status
                     });
                 }
 
-                filteredProblems.sort((a, b) => b.solvedCount - a.solvedCount);
+                globalFilteredProblems.sort((a, b) => b.solvedCount - a.solvedCount);
 
-                const displayLimit = 100;
-                const totalFound = filteredProblems.length;
-                const displayData = filteredProblems.slice(0, displayLimit);
-
-                if (displayData.length === 0) {
+                if (globalFilteredProblems.length === 0) {
                     statusDiv.className = "status error";
                     statusDiv.textContent = "❌ No problems found. Try expanding the Rating range or removing some tags.";
                 } else {
                     statusDiv.className = "status success";
-                    statusDiv.innerHTML = `✅ Found <strong>${totalFound}</strong> problems. (Showing top ${displayData.length} most solved).`;
-                    
-                    displayData.forEach(p => {
-                        const tr = document.createElement('tr');
-                        const problemUrl = `https://codeforces.com/problemset/problem/${p.contestId}/${p.index}`;
-                        
-                        if (p.isSolved) {
-                            tr.classList.add('row-solved');
-                        }
-
-                        const statusHtml = p.isSolved 
-                            ? `<span class="badge-solved">✅ Solved</span>` 
-                            : `<span class="badge-unsolved">-</span>`;
-
-                        const formattedTags = (p.tags || []).map(t => {
-                            if (includeTags.includes(t.toLowerCase())) return `<span class="tag-highlight">${t}</span>`;
-                            return t;
-                        }).join(', ');
-
-                        tr.innerHTML = `
-                            <td>${p.contestId}${p.index}</td>
-                            <td><a href="${problemUrl}" target="_blank">${p.name}</a></td>
-                            <td>${statusHtml}</td>
-                            <td style="color: #0366d6;"><strong>${p.rating}</strong></td>
-                            <td class="col-tags problem-tags">${formattedTags}</td>
-                            <td>${p.solvedCount}</td>
-                        `;
-                        tableBody.appendChild(tr);
-                    });
-                    
-                    // Update table rendering based on checkboxes
-                    toggleTags();
-                    toggleAC(); 
-                    
                     resultTable.style.display = "table";
+                    
+                    // Trigger the first chunk load
+                    loadMore();
                 }
             } catch (error) {
                 statusDiv.className = "status error";
